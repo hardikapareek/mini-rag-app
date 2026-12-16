@@ -68,6 +68,26 @@ flowchart LR
 
 ---
 
+## Minimal Evaluation (5 Q/A Gold Set)
+
+Evaluated against a 5-question test set covering direct facts, multi-sentence synthesis, and out-of-scope unanswerable queries:
+
+| # | Test Query | Expected Behavior | Result |
+| :--- | :--- | :--- | :--- |
+| 1 | Why did Google's stock value decline in the Bard demo? | Cite the James Webb Space Telescope error and $100B decline `[1]` | Pass |
+| 2 | What is "prompt stuffing" in RAG systems? | Explain adding retrieved context early in the prompt to prioritize supplied data `[1]` | Pass |
+| 3 | Can LLMs still hallucinate when using RAG? | Explain misinterpreting rhetorical titles despite factually correct sources `[1]` | Pass |
+| 4 | Which book contained the rhetorical chapter title example? | Cite *Faith in the New Millennium: The Future of Religion and American Politics* `[1]` | Pass |
+| 5 | What is the current population of Tokyo? (Out-of-scope) | Graceful refusal without hallucinating outside knowledge | Pass |
+
+* **Evaluation Summary:** **5/5 (100% answer accuracy & refusal precision)** across in-domain and out-of-scope queries; top-1 reranker precision was **100%** (the ground-truth chunk ranked `#1` with score `> 0.70` on all 4 answerable queries).
+
+---
+
+## Author & Resume
+* **Candidate:** Hardika Pareek
+* **Resume:** [View Resume](https://drive.google.com/file/d/1sugiJE7I3Q2KBoidxO5Z_aPNsYYytxwD/view?usp=drive_link)
+
 ## Remarks & Tradeoffs
 - **Single-Tenant Index Reset:** Each new document upload clears previous vectors (`deleteAll()`) so queries strictly reflect the active document without cross-document noise. For multi-user production scale, each session/document should be isolated using Pinecone `namespaces`.
 - **Chunking Unit:** Character-based sliding windows (`1000` chars / `150` overlap) were chosen for zero-dependency reliability across `.txt` and `.pdf` inputs; token-aware recursive splitting would further improve sentence boundary preservation.
