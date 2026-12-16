@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mini RAG Assistant</title>
+  <style>
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { max-width: 850px; margin: 40px auto; padding: 0 20px; background: #f8fafc; color: #0f172a; }
+    h1 { font-size: 1.75rem; margin-bottom: 4px; }
+    .subtitle { color: #475569; margin-bottom: 24px; font-size: 0.95rem; }
+    .card { background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 20px; margin-bottom: 20px; box-shadow: 0 1px 3px rgba(0,0,0,0.04); }
+    label { font-weight: 600; display: block; margin-bottom: 8px; }
+    textarea, input[type="text"] { width: 100%; padding: 12px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 0.95rem; }
+    textarea { height: 140px; resize: vertical; }
+    .file-row { margin-top: 12px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+    button { background: #2563eb; color: #fff; border: none; padding: 10px 18px; border-radius: 8px; font-weight: 600; cursor: pointer; font-size: 0.95rem; }
+    button:hover { background: #1d4ed8; }
+    button:disabled { background: #94a3b8; cursor: not-allowed; }
+    .status { margin-top: 10px; font-size: 0.9rem; font-weight: 500; }
+    .status.ok { color: #16a34a; }
+    .status.err { color: #dc2626; }
+    .query-row { display: flex; gap: 10px; }
+    .metrics { display: flex; gap: 16px; flex-wrap: wrap; background: #f1f5f9; padding: 10px 14px; border-radius: 8px; font-size: 0.85rem; color: #334155; margin-bottom: 16px; }
+    .answer-box { line-height: 1.65; white-space: pre-wrap; font-size: 1rem; }
+    .citation-card { background: #f8fafc; border-left: 3px solid #2563eb; padding: 10px 14px; margin-top: 10px; border-radius: 0 6px 6px 0; font-size: 0.88rem; }
+    .citation-header { font-weight: 600; color: #1e293b; margin-bottom: 4px; }
+    .citation-text { color: #475569; }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <h1>Mini RAG Document Q&A</h1>
+  <p class="subtitle">Pinecone Vector DB + Jina Embeddings & Reranker + Groq Llama-3.3-70B</p>
+
+  <!-- Step 1: Ingest Text or File -->
+  <div class="card">
+    <label for="docText">1. Paste Knowledge Text (or upload a .txt / .pdf file)</label>
+    <textarea id="docText" placeholder="Paste an article, notes, or documentation here..."></textarea>
+    <div class="file-row">
+      <input type="file" id="docFile" accept=".txt,.pdf" />
+      <button id="ingestBtn" onclick="ingestDocument()">Index Document</button>
+    </div>
+    <div id="ingestStatus" class="status"></div>
+  </div>
+
+  <!-- Step 2: Ask Question -->
+  <div class="card">
+    <label for="questionInput">2. Ask a Question</label>
+    <div class="query-row">
+      <input type="text" id="questionInput" placeholder="What would you like to know from the text?" onkeydown="if(event.key==='Enter') askQuestion()" />
+      <button id="askBtn" onclick="askQuestion()">Ask</button>
+    </div>
+  </div>
+
+  <!-- Step 3: Answer & Citations -->
+  <div id="resultCard" class="card hidden">
+    <div class="metrics" id="metricsBar"></div>
+    <label>Answer</label>
+    <div class="answer-box" id="answerText"></div>
+
+    <div id="citationsWrapper" style="margin-top: 20px;">
+      <label>Sources & Citations</label>
+      <div id="citationsList"></div>
+    </div>
+  </div>
+
+  <script>
+    async function ingestDocument() {
+      const text = document.getElementById('docText').value;
+      const fileInput = document.getElementById('docFile');
+      const status = document.getElementById('ingestStatus');
+      const btn = document.getElementById('ingestBtn');
+
+      if (!text.trim() && !fileInput.files.length) {
+        status.className = 'status err';
+        status.textContent = 'Please paste some text or select a file first.';
+        return;
+      }
+
+      btn.disabled = true;
+      status.className = 'status';
+      status.textContent = 'Chunking, embedding, and storing in Pinecone...';
+
+      const formData = new FormData();
+      formData.append('text', text);
+      if (fileInput.files.length) {
+        formData.append('file', fileInput.files[0]);
+      }
+
+      try {
+        const res = await fetch('/api/ingest', { method: 'POST', body: formData });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Failed to index document');
+
+        status.className = 'status ok';
+        status.textContent = `✓ ${data.message} (${data.chunksCount} chunks stored in ${data.timeMs} ms)`;
+      } catch (err) {
+        status.className = 'status err';
+        status.textContent = `Error: ${err.message}`;
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    async function askQuestion() {
+      const question = document.getElementById('questionInput').value;
+      const btn = document.getElementById('askBtn');
+      const resultCard = document.getElementById('resultCard');
+      const answerText = document.getElementById('answerText');
+      const metricsBar = document.getElementById('metricsBar');
+      const citationsList = document.getElementById('citationsList');
+
+      if (!question.trim()) return;
+
+      btn.disabled = true;
+      resultCard.classList.remove('hidden');
+      metricsBar.textContent = 'Retrieving top-10, reranking top-3, and generating answer...';
+      answerText.textContent = '';
+      citationsList.innerHTML = '';
+
+      try {
+        const res = await fetch('/api/query', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ question }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Query failed');
+
+        metricsBar.innerHTML = `
+          <span><strong>Latency:</strong> ${data.metrics.timeMs} ms</span>
+          <span><strong>Tokens:</strong> ${data.metrics.totalTokens} (${data.metrics.promptTokens} in / ${data.metrics.completionTokens} out)</span>
+          <span><strong>Est. Cost:</strong> ${data.metrics.estimatedCost}</span>
+        `;
+
+        answerText.textContent = data.answer;
+
+        citationsList.innerHTML = data.citations
+          .map(
+            (c) => `
+            <div class="citation-card">
+              <div class="citation-header">[${c.number}] ${c.source} — ${c.section} (Rerank Score: ${c.relevanceScore})</div>
+              <div class="citation-text">${c.text}</div>
+            </div>
+          `
+          )
+          .join('');
+      } catch (err) {
+        metricsBar.textContent = 'Request failed';
+        answerText.textContent = `Error: ${err.message}`;
+      } finally {
+        btn.disabled = false;
+      }
+    }
+  </script>
+</body>
+</html>
