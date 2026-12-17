@@ -209,8 +209,9 @@ Rules:
 3. Keep the answer clear, direct, and well-structured.`;
 
     const completion = await groq.chat.completions.create({
-      model: 'qwen/qwen3.8-27b',
+      model: 'llama-3.1-8b-instant',
       temperature: 0.1,
+      max_tokens: 512,
       messages: [
         { role: 'system', content: systemPrompt },
         { role: 'user', content: `Context:\n${formattedContext}\n\nQuestion: ${question}` },
